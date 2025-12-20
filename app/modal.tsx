@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Platform } from 'react-native';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import React, { useState } from 'react';
+import { ActivityIndicator, Alert, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../AuthContext';
 
 export default function ModalScreen() {
@@ -27,7 +27,7 @@ export default function ModalScreen() {
             if (isLoginMode) {
                 // Lógica de Login (Chama a função mockada do contexto)
                 await login(email, senha);
-                Alert.alert('Sucesso', 'Login realizado com sucesso!');
+                // Não precisa de Alert se for sucesso, o router.back() já resolve e a UI atualiza
             } else {
                 // Lógica de Cadastro (RN01: Requer nome, e-mail e senha)
                 if (!nome || !email || senha.length < 6) {
@@ -39,8 +39,15 @@ export default function ModalScreen() {
             }
             router.back(); // Fecha o modal após sucesso
         } catch (error: any) {
-            // Exibe o erro retornado pela lógica mockada (ex: 'Email ou senha incorretos (MOCK)')
-            Alert.alert('Erro de Autenticação', error.message || 'Ocorreu um erro desconhecido.');
+            let msg = 'Ocorreu um erro desconhecido.';
+            
+            if (error.response) {
+                msg = error.response.data.message || error.response.data.error || 'Credenciais inválidas.';
+            } else if (error.message) {
+                msg = error.message;
+            }
+
+            Alert.alert('Erro de Autenticação', msg);
         } finally {
             setIsLoading(false);
         }

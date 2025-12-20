@@ -1,57 +1,119 @@
-import { ScrollView, StyleSheet, View, Text, TouchableOpacity, Alert } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
-import React, { useState, useCallback } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuth} from '../../AuthContext';
-import { getTermoById, isTermoFavoritado, toggleFavoritoDB } from '../../mockDatabase';
+import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useAuth } from '../../AuthContext';
+import { isTermoFavoritado, toggleFavoritoDB } from '../../mockDatabase';
+import { getTermos } from '../../services/termos'; // Alterado: Importamos getTermos (busca) em vez de getTermoById
 
 export default function TermDetailsScreen() {
-  const { id } = useLocalSearchParams();
-  const termo = getTermoById(id as string);
+  // Recuperamos o titulo dos parâmetros
+  const { id, period, titulo } = useLocalSearchParams();
   const router = useRouter();
-
   const { user, isAuthenticated } = useAuth();
 
+  const [termo, setTermo] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
   const [isFavorited, setIsFavorited] = useState(false);
+
+  useEffect(() => {
+    const loadTermo = async () => {
+      try {
+        setLoading(true);
+        
+        const query = (titulo as string) || '';
+        const periodo = (period as string) || 'brasil_colonial';
+
+
+        const resultados = await getTermos(query, periodo);
+        
+        const data = resultados.find((item: any) => String(item.id) === String(id));
+
+        if (data) {
+            const termoMapeado = {
+                id: String(data.id),
+                titulo: data.word || data.termo || data.titulo || 'Sem Título',
+                definicao: data.definition || data.definicao || 'Sem Definição',
+                contexto: data.period || data.contexto || '', 
+                referencias: data.source ? [data.source] : (data.referencias || []),
+                status: data.status || 'Verificado',
+            };
+            setTermo(termoMapeado);
+        } else {
+            console.warn('Termo encontrado na busca, mas ID não corresponde.');
+            setTermo(null);
+        }
+
+      } catch (error) {
+        console.error('Erro ao buscar detalhes do termo:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (id && titulo) {
+        loadTermo();
+    }
+  }, [id, period, titulo]); // 3. Adicionamos 'period' nas dependências do useEffect
+
   useFocusEffect(
     useCallback(() => {
-        // Roda toda vez que o usuário navega para esta tela
-        if (isAuthenticated && user) {
+        if (isAuthenticated && user && termo) {
             const favoritedStatus = isTermoFavoritado(user.id, termo.id);
             setIsFavorited(favoritedStatus);
         } else {
-            // Se o usuário deslogou enquanto estava fora, reseta o botão
             setIsFavorited(false);
         }
-        
-        // A função de retorno (cleanup) não é necessária aqui
-    }, [user, isAuthenticated, termo.id]) // Dependências que disparam a re-verificação
-);
+    }, [user, isAuthenticated, termo]) 
+  );
+
   // Função para simular a sugestão de edição (iria para um formulário de edição)
   const handleSuggestEdit = () => {
-      Alert.alert('Simulação de Edição', `Iniciando sugestão de edição para "${termo.titulo}". Você seria redirecionado para um formulário pré-preenchido.`);
-      // Ex: router.push(`/edit-term/${id}`);
+      if (!termo) return;
+      Alert.alert('Simulação de Edição', `Iniciando sugestão de edição para "${termo.titulo}".`);
   };
   
+  const handleToggleFavorite = () => {
+    if (!termo) return;
+
+    if (!isAuthenticated || !user) { 
+        Alert.alert('Login Necessário', 'Você precisa estar logado para favoritar um termo.', [
+            { text: 'Fazer Login', onPress: () => router.push('/modal') },
+            { text: 'Cancelar', style: 'cancel' }
+        ]);
+        return;
+    }
+    
+    const nextState = toggleFavoritoDB(user.id, termo.id);
+    setIsFavorited(nextState);
+
+    Alert.alert(
+        nextState ? 'Favorito Adicionado' : 'Favorito Removido',
+        `O termo "${termo.titulo}" foi ${nextState ? 'adicionado aos' : 'removido dos'} seus favoritos.`
+    );
+  };
+
+  if (loading) {
+      return (
+          <View style={[styles.container, styles.center]}>
+              <ActivityIndicator size="large" color="#007bff" />
+          </View>
+      );
+  }
+
+  if (!termo) {
+      return (
+          <View style={[styles.container, styles.center]}>
+              <Text>Termo não encontrado ou erro ao carregar.</Text>
+              <TouchableOpacity onPress={() => router.back()} style={{marginTop: 20}}>
+                  <Text style={{color: '#007bff'}}>Voltar</Text>
+              </TouchableOpacity>
+          </View>
+      );
+  }
+
   const statusColor = termo.status === 'Verificado' ? '#28a745' : '#ffc107';
 
-const handleToggleFavorite = () => {
-  if (!isAuthenticated || !user) { // Verificação completa
-      Alert.alert('Login Necessário', 'Você precisa estar logado para favoritar um termo.', [
-          { text: 'Fazer Login', onPress: () => router.push('/modal') },
-          { text: 'Cancelar', style: 'cancel' }
-      ]);
-      return;
-  }
-  
-  const nextState = toggleFavoritoDB(user.id, termo.id);
-  setIsFavorited(nextState);
-
-  Alert.alert(
-      nextState ? 'Favorito Adicionado' : 'Favorito Removido',
-      `O termo "${termo.titulo}" foi ${nextState ? 'adicionado aos' : 'removido dos'} seus favoritos.`
-  );
-};
   return (
     <ScrollView style={styles.container}>
       <Stack.Screen 
@@ -87,19 +149,19 @@ const handleToggleFavorite = () => {
         </Text>
 
         {/* Contexto Histórico */}
-        {termo.contexto && (
+        {termo.contexto ? (
              <View>
                 <Text style={styles.sectionTitle}>Contexto Histórico</Text>
                 <Text style={styles.definitionText}>
                     {termo.contexto}
                 </Text>
              </View>
-        )}
+        ) : null}
         
         {/* Referências */}
         <Text style={styles.sectionTitle}>Referências</Text>
-        {termo.referencias.length > 0 ? (
-            termo.referencias.map((ref, index) => (
+        {termo.referencias && termo.referencias.length > 0 ? (
+            termo.referencias.map((ref: string, index: number) => (
               <View key={index} style={styles.referenceItem}>
                 <Ionicons name="book-outline" size={16} color="#6c757d" />
                 <Text style={styles.referenceText}>
@@ -128,6 +190,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
+  },
+  center: {
+      justifyContent: 'center',
+      alignItems: 'center',
   },
   content: {
     padding: 20,

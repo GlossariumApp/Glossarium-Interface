@@ -1,50 +1,89 @@
-import { Text, View, TextInput, FlatList, TouchableOpacity, StyleSheet, Platform, ScrollView } from 'react-native';
-import React, { useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { Stack, useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, FlatList, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { getTermos } from '../../services/termos';
 
-// Lista de contextos (dicionários)
 const CONTEXTOS = [ 
     { id: '1', nome: 'Todos' },
-    { id: '2', nome: 'Antiguidade' },
-    { id: '3', nome: 'Idade Média' },
-    { id: '4', nome: 'Era Colonial' },
-    { id: '5', nome: 'Contemporânea' },
+    { id: '2', nome: 'Brasil Imperial' },
+    { id: '3', nome: 'Brasil Colonial' },
 ];
 
-// Dados mockados para simular a base de termos
-const termosMock = [
-  { id: 'renascenca-carolingia', titulo: 'Renascença Carolíngia', definicao: 'Período cultural e intelectual no reinado de Carlos Magno.', status: 'Verificado', data: '2023-10-15', contextoId: '2' },
-  { id: 'guerras-punicas', titulo: 'Guerras Púnicas', definicao: 'Série de conflitos entre Roma e Cartago (séc. III a.C.).', status: 'Verificado', data: '2023-11-01', contextoId: '3' },
-  { id: 'iluminismo-portugues', titulo: 'Iluminismo Português', definicao: 'Movimento de reformas no Reino de Portugal no séc. XVIII.', status: 'Pendente', data: '2023-12-10', contextoId: '5' },
-  { id: 'minuscila-carolingia', titulo: 'Minúscula Carolíngia', definicao: 'Tipo de escrita padronizada criada no período Carolíngio.', status: 'Verificado', data: '2024-01-20', contextoId: '4' },
-];
+interface TermoItem {
+    id: string;
+    titulo: string;
+    definicao: string;
+    status: string;
+    periodo: string;
+    [key: string]: any;
+}
 
 export default function HomeScreen() {
   const [busca, setBusca] = useState('');
   const [contextoSelecionado, setContextoSelecionado] = useState('1');
+  const [termos, setTermos] = useState<TermoItem[]>([]); 
+  const [loading, setLoading] = useState(false); 
   const router = useRouter();
-  
-  // Filtra os termos baseados na busca (titulo ou definicao)
-  const termosFiltrados = termosMock.filter(t => {
-    const correspondeBusca = t.titulo.toLowerCase().includes(busca.toLowerCase()) ||
-                            t.definicao.toLowerCase().includes(busca.toLowerCase());
-    const correspondeContexto = contextoSelecionado === '1' || t.contextoId === contextoSelecionado;
-    return correspondeBusca && correspondeContexto;
-});
 
-  // Função de navegação para a tela de detalhes
-  const navegarParaDetalhes = (termoId: string) => {
+  useEffect(() => {
+    const fetchTermos = async () => {
+      setLoading(true);
+      try {
+        let periodoBackend = 'brasil_colonial';
+        
+        if (contextoSelecionado === '2') {
+            periodoBackend = 'brasil_imperial';
+        } else if (contextoSelecionado === '3') {
+            periodoBackend = 'brasil_colonial';
+        }
+
+        const data = await getTermos(busca, periodoBackend);
+        
+        const termosMapeados: TermoItem[] = data.map((item: any) => {
+            return {
+                id: String(item.id),
+                titulo: item.word || item.termo || item.titulo || 'Sem Título',
+                definicao: item.definition || item.definicao || 'Sem Definição',
+                status: 'Verificado',
+                contextoId: contextoSelecionado,
+                periodo: periodoBackend,
+                ...item
+            };
+        });
+
+        setTermos(termosMapeados);
+      } catch (error) {
+        console.error('Erro ao buscar termos:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    const delayDebounceFn = setTimeout(() => {
+        fetchTermos();
+    }, 500);
+
+    return () => clearTimeout(delayDebounceFn);
+  }, [busca, contextoSelecionado]);
+
+  const termosFiltrados = termos;
+
+  const navegarParaDetalhes = (termoId: string, periodo: string, titulo: string) => {
     router.push({
       pathname: '/term/[id]' as any, 
-      params: { id: termoId }, 
+      params: { 
+          id: termoId, 
+          period: periodo,
+          titulo: titulo 
+      }, 
     });
   };
 
-  const renderItem = ({ item }: { item: typeof termosMock[0] }) => (
+  const renderItem = ({ item }: { item: TermoItem }) => (
     <TouchableOpacity 
       style={styles.itemContainer}
-      onPress={() => navegarParaDetalhes(item.id)}
+      onPress={() => navegarParaDetalhes(item.id, item.periodo, item.titulo)} 
     >
       <View style={styles.itemHeader}>
           <Text style={styles.itemTitle}>{item.titulo}</Text>
@@ -106,39 +145,47 @@ export default function HomeScreen() {
         </ScrollView>
       </View>
 
-      {busca === '' ? (
-      <View style={styles.historicoContainer}>
-          <Text style={styles.historicoTitle}>Últimas Pesquisas</Text>
-          <FlatList
-              data={termosMock}
-              keyExtractor={item => item.titulo.toString()}
-              renderItem={({ item }: { item: typeof termosMock[0] }) => (
-                  <TouchableOpacity 
-                      style={styles.historicoItem}
-                      onPress={() => setBusca(item.titulo)}
-                  >
-                      <Ionicons name="time-outline" size={16} color="#6c757d" style={{ marginRight: 5 }}/>
-                      <Text style={styles.historicoText}>{item.titulo} </Text>
-                      <Text style={styles.historicoContexto}>({item.contextoId})</Text>
-                  </TouchableOpacity>
-              )}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: 5 }}
-          />
-      </View>
+      {loading ? (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color="#007bff" />
+        </View>
       ) : (
-          <View style={{ height: 10 }} /> 
+        <>
+          {busca === '' ? (
+          <View style={styles.historicoContainer}>
+              <Text style={styles.historicoTitle}>Últimas Pesquisas</Text>
+              <FlatList
+                  data={termos} // Usando os dados carregados da API
+                  keyExtractor={item => item.id}
+                  renderItem={({ item }: { item: TermoItem }) => (
+                      <TouchableOpacity 
+                          style={styles.historicoItem}
+                          onPress={() => setBusca(item.titulo)}
+                      >
+                          <Ionicons name="time-outline" size={16} color="#6c757d" style={{ marginRight: 5 }}/>
+                          <Text style={styles.historicoText}>{item.titulo} </Text>
+                          <Text style={styles.historicoContexto}>({item.contextoId})</Text>
+                      </TouchableOpacity>
+                  )}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: 5 }}
+              />
+          </View>
+          ) : (
+              <View style={{ height: 10 }} /> 
+          )}
+          <FlatList
+            data={termosFiltrados}
+            keyExtractor={item => item.id}
+            renderItem={renderItem}
+            contentContainerStyle={styles.listContent}
+            ListEmptyComponent={() => (
+                <Text style={styles.emptyListText}>Nenhum termo encontrado. Tente refinar sua busca.</Text>
+            )}
+          />
+        </>
       )}
-      <FlatList
-        data={termosFiltrados}
-        keyExtractor={item => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        ListEmptyComponent={() => (
-            <Text style={styles.emptyListText}>Nenhum termo encontrado. Tente refinar sua busca.</Text>
-        )}
-      />
     </View>
   );
 }

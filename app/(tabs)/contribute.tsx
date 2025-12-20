@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, ScrollView, StyleSheet, TouchableOpacity, Alert, Platform } from 'react-native';
-import { Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { Stack, useRouter } from 'expo-router';
+import React, { useState } from 'react';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useAuth } from '../../AuthContext';
+import { adminService } from '../../services/api';
+import { Period } from '../../services/types';
 
-// DEFINIÇÃO DA INTERFACE PARA O COMPONENTE DE PROPS
+const PERIODOS: { id: Period; nome: string }[] = [
+    { id: 'brasil_colonial', nome: 'Brasil Colonial' },
+    { id: 'brasil_imperial', nome: 'Brasil Imperial' },
+];
+
 interface ReferenceInputProps {
   index: number; 
   reference: string; 
-  // Tipagem das funções de callback
   onChange: (index: number, text: string) => void; 
   onRemove: (index: number) => void;
 }
 
-// APLICAÇÃO DA TIPAGEM NO COMPONENTE FUNCIONAL
 const ReferenceInput = ({ index, reference, onChange, onRemove }: ReferenceInputProps) => (
   <View style={refStyles.refContainer}>
     <Text style={refStyles.refLabel}>Referência {index + 1}</Text>
@@ -23,7 +28,6 @@ const ReferenceInput = ({ index, reference, onChange, onRemove }: ReferenceInput
       style={styles.input}
       multiline
     />
-    {/* Botão de remover que só aparece após ter mais de um campo (tem que ter pelo menos uma referência) */}
     {index > 0 && ( 
         <TouchableOpacity onPress={() => onRemove(index)} style={refStyles.removeButton}>
           <Ionicons name="remove-circle" size={24} color="#dc3545" />
@@ -34,12 +38,15 @@ const ReferenceInput = ({ index, reference, onChange, onRemove }: ReferenceInput
 );
 
 export default function ContributeScreen() {
+  const { isAuthenticated } = useAuth();
+  const router = useRouter();
+
   const [termo, setTermo] = useState('');
   const [definicao, setDefinicao] = useState('');
-  const [contexto, setContexto] = useState('');
-  const [referencias, setReferencias] = useState<string[]>(['']); // Tipando o estado como array de strings
+  const [referencias, setReferencias] = useState<string[]>(['']);
+  const [periodoSelecionado, setPeriodoSelecionado] = useState<Period>('brasil_colonial');
+  const [loading, setLoading] = useState(false);
 
-  // TIPAGEM DOS PARÂMETROS DAS FUNÇÕES HANDLER
   const handleReferenceChange = (index: number, text: string) => {
     const newRefs = [...referencias];
     newRefs[index] = text;
@@ -47,7 +54,6 @@ export default function ContributeScreen() {
   };
 
   const handleAddReference = () => {
-    // Adiciona um novo campo de referência vazio
     setReferencias([...referencias, '']);
   };
 
@@ -56,30 +62,58 @@ export default function ContributeScreen() {
     setReferencias(newRefs);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (!isAuthenticated) {
+        Alert.alert('Login Necessário', 'Você precisa estar logado para contribuir.', [
+            { text: 'Cancelar', style: 'cancel' },
+            { text: 'Fazer Login', onPress: () => router.push('/modal') }
+        ]);
+        return;
+    }
+
     if (!termo || !definicao) {
-      // Usando Alert, pois é o padrão em React Native.
-      Alert.alert('Erro de Submissão', 'Por favor, preencha o Termo e a Definição, pois são obrigatórios.');
+      Alert.alert('Campos Obrigatórios', 'Por favor, preencha o Termo e a Definição.');
       return;
     }
     
-    const submission = {
-      termo,
-      definicao,
-      contexto,
-      referencias: referencias.filter(ref => ref.trim() !== ''), // Filtra referências vazias
-      status: 'Pendente',
-    };
+    setLoading(true);
+    try {
+        const refsFormatadas = referencias.filter(ref => ref.trim() !== '').join('\n');
+        
 
-    console.log('Termo Submetido:', submission);
-    
-    Alert.alert('Sucesso!', 'Seu termo foi submetido para avaliação. Acompanhe o status na tela Perfil.');
+        const sourceToSend = refsFormatadas.length > 0 ? refsFormatadas : 'Autoria Própria / Não informada';
+        
+        await adminService.createEntry({
+            word: termo,
+            definition: definicao,
+            source: sourceToSend, 
+            period: periodoSelecionado
+        });
 
-    // Limpar o formulário após a submissão
-    setTermo('');
-    setDefinicao('');
-    setContexto('');
-    setReferencias(['']);
+        Alert.alert('Sucesso!', 'Termo criado com sucesso no dicionário.');
+
+        setTermo('');
+        setDefinicao('');
+        setReferencias(['']);
+    } catch (error: any) {
+        console.error('Erro na requisição:', error);
+        
+        let msg = 'Erro ao conectar com o servidor.';
+        
+        if (error.response) {
+            if (error.response.status === 422 && error.response.data.errors) {
+                const errors = error.response.data.errors;
+
+                msg = Object.values(errors).flat().join('\n');
+            } else {
+                msg = error.response.data.message || error.response.data.error || msg;
+            }
+        }
+        
+        Alert.alert('Erro de Validação', `O servidor recusou os dados:\n${msg}`);
+    } finally {
+        setLoading(false);
+    }
   };
 
   return (
@@ -93,11 +127,34 @@ export default function ContributeScreen() {
       }} />
       
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Submeta um Novo Conceito</Text>
-        <Text style={styles.headerSubtitle}>Todas as contribuições passam por revisão de supervisores.</Text>
+        <Text style={styles.headerTitle}>Adicionar ao Dicionário</Text>
+        <Text style={styles.headerSubtitle}>Preencha os dados para inserir um novo termo.</Text>
       </View>
       
       <ScrollView contentContainerStyle={styles.scrollContent}>
+        
+        {/* Seletor de Dicionário (Período) */}
+        <Text style={styles.label}>Dicionário de Destino <Text style={styles.required}>(Obrigatório)</Text></Text>
+        <View style={styles.periodSelector}>
+            {PERIODOS.map((p) => (
+                <TouchableOpacity
+                    key={p.id}
+                    style={[
+                        styles.periodButton,
+                        periodoSelecionado === p.id && styles.periodButtonActive
+                    ]}
+                    onPress={() => setPeriodoSelecionado(p.id)}
+                >
+                    <Text style={[
+                        styles.periodButtonText,
+                        periodoSelecionado === p.id && styles.periodButtonTextActive
+                    ]}>
+                        {p.nome}
+                    </Text>
+                </TouchableOpacity>
+            ))}
+        </View>
+
         {/* Campo do Termo */}
         <Text style={styles.label}>Termo / Conceito <Text style={styles.required}>(Obrigatório)</Text></Text>
         <TextInput
@@ -119,21 +176,9 @@ export default function ContributeScreen() {
           textAlignVertical="top"
         />
 
-        {/* Campo do Contexto */}
-        <Text style={styles.label}>Contexto Histórico (Opcional)</Text>
-        <TextInput
-          placeholder="Período, região ou evento chave relacionado..."
-          value={contexto}
-          onChangeText={setContexto}
-          style={[styles.input, styles.textArea]}
-          multiline
-          numberOfLines={4}
-          textAlignVertical="top"
-        />
-
         {/* Área de Referências */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Referências Bibliográficas</Text>
+          <Text style={styles.sectionTitle}>Referências / Fonte</Text>
           <Text style={styles.referenceTip}>Liste as fontes que fundamentam esta definição.</Text>
           {referencias.map((ref, index) => (
             <ReferenceInput
@@ -151,8 +196,16 @@ export default function ContributeScreen() {
         </View>
 
         {/* Botão de Submissão */}
-        <TouchableOpacity onPress={handleSubmit} style={styles.submitButton}>
-          <Text style={styles.submitButtonText}>Submeter Contribuição</Text>
+        <TouchableOpacity 
+            onPress={handleSubmit} 
+            style={[styles.submitButton, loading && { opacity: 0.7 }]}
+            disabled={loading}
+        >
+          {loading ? (
+              <ActivityIndicator color="#fff" />
+          ) : (
+              <Text style={styles.submitButtonText}>Salvar Termo</Text>
+          )}
         </TouchableOpacity>
 
       </ScrollView>
@@ -239,6 +292,34 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 18,
     fontWeight: 'bold',
+  },
+  // Estilos do Seletor de Período
+  periodSelector: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      marginTop: 5,
+  },
+  periodButton: {
+      paddingHorizontal: 15,
+      paddingVertical: 8,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: '#6c757d',
+      marginRight: 10,
+      marginBottom: 10,
+      backgroundColor: '#fff',
+  },
+  periodButtonActive: {
+      backgroundColor: '#007bff',
+      borderColor: '#007bff',
+  },
+  periodButtonText: {
+      color: '#6c757d',
+      fontSize: 14,
+  },
+  periodButtonTextActive: {
+      color: '#fff',
+      fontWeight: 'bold',
   },
 });
 

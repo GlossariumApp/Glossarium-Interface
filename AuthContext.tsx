@@ -1,27 +1,28 @@
-import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, ReactNode, useContext, useEffect, useState } from 'react';
+import { authService } from './services/api';
+// Importamos a interface User original e renomeamos para ApiUser para clareza
+import { User as ApiUser } from './services/types';
 
-// Definição do objeto de usuário, baseado na tabela 'usuarios'.
-interface User {
+interface AppUser {
   id: string;
-  nome: string;
-  email: string;
-  isAdmin: boolean; 
-  ranking: number; 
+  nome: string;     
+  email: string;     
+  isAdmin: boolean;  
+  ranking: number;   
 }
 
-// Definição do que o Contexto de Autenticação (AuthContextType) deve fornecer
 interface AuthContextType {
-  user: User | null; // Null se não estiver logado
+  user: AppUser | null;
   isAuthenticated: boolean;
   login: (email: string, senha: string) => Promise<void>;
   logout: () => void;
   signup: (nome: string, email: string, senha: string) => Promise<void>;
+  isLoading: boolean;
 }
 
-// Criação do Contexto
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Hook para usar o contexto
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
@@ -31,40 +32,66 @@ export const useAuth = () => {
 };
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  // Estado do usuário
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
-  // Simula a verificação de token ou sessão ao carregar
   useEffect(() => {
-    // Aqui seria feito uma chamada real para verificar se há token no storage
-    // Por enquanto, fica vazio até integramos com o backend.
+    const loadStorageData = async () => {
+      try {
+        const token = await AsyncStorage.getItem('auth_token');
+        if (token) {
+          const apiUser = await authService.getUser();
+          mapAndSetUser(apiUser);
+        }
+      } catch (error) {
+        console.log('Sessão expirada ou erro ao carregar usuário', error);
+        await AsyncStorage.removeItem('auth_token');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    loadStorageData();
   }, []);
 
-  // Lógica Mockada: No back-end real, esta função faria um POST para /api/login
-  const login = async (email: string, senha: string) => {
-    // Simulação de delay de API
-    await new Promise(resolve => setTimeout(resolve, 1000)); 
 
-    // MOCK: Se for admin@ufv.br, loga como admin (para testar o painel)
-    if (email === 'admin@ufv.br' && senha === '123456') {
-      setUser({ id: 'admin-id-123', nome: 'Supervisor Admin', email, isAdmin: true, ranking: 100 });
-    } else if (email === 'user@ufv.br' && senha === '123456') {
-      setUser({ id: 'user-id-456', nome: 'Usuário Comum', email, isAdmin: false, ranking: 5 });
-    } else {
-      throw new Error('Email ou senha incorretos (MOCK)');
+  const mapAndSetUser = (apiUser: ApiUser) => {
+      const mappedUser: AppUser = {
+          id: String(apiUser.id),
+          nome: apiUser.name,
+          email: (apiUser as any).email || 'email@api.com', 
+          isAdmin: apiUser.role === 'admin',
+          ranking: 0 
+      };
+      setUser(mappedUser);
+  };
+
+  const login = async (email: string, senha: string) => {
+    try {
+        const response = await authService.login(email, senha);
+        
+        if (response.user) {
+            mapAndSetUser(response.user);
+        }
+    } catch (error) {
+        console.error("Erro no login:", error);
+        throw error;
     }
   };
 
-  // Lógica Mockada: No back-end real, faria um POST para /api/signup
-  const signup = async (nome: string, email: string, senha: string) => {
-    await new Promise(resolve => setTimeout(resolve, 1000)); 
-    // MOCK: Cria um usuário padrão (não-admin) após cadastro bem-sucedido
-    setUser({ id: `new-user-${Math.random()}`, nome, email, isAdmin: false, ranking: 0 });
+  const logout = async () => {
+    try {
+        await authService.logout();
+    } catch (error) {
+        console.error("Erro ao deslogar na API", error);
+    } finally {
+        await AsyncStorage.removeItem('auth_token');
+        setUser(null);
+    }
   };
 
-  // Limpa o estado do usuário
-  const logout = () => {
-    setUser(null);
+  const signup = async (nome: string, email: string, senha: string) => {
+    console.warn("Signup ainda não implementado na API");
+    throw new Error("Cadastro indisponível no momento.");
   };
 
   const contextValue: AuthContextType = {
@@ -73,6 +100,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     login,
     logout,
     signup,
+    isLoading
   };
 
   return (
