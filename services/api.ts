@@ -9,7 +9,8 @@ import {
 } from './types';
 
 //const API_URL = 'http://localhost:80/api';
-const API_URL = 'http://10.0.2.2:80/api'; 
+const API_URL = 'http://glossarium-server-xt13x1-7ea21f-165-232-154-122.traefik.me/api/';
+//const API_URL = 'http://10.0.2.2:80/api'; 
 
 const api = axios.create({
     baseURL: API_URL,
